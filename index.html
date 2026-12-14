@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ОЧИСТНЫЕ СООРУЖЕНИЯ · АРХИВ</title>
+<link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Caveat:wght@400;700&family=Oswald:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0a0806; --paper: #d8c9a8; --ink: #1a1510;
+  --red: #7a2020; --red-bright: #a02a2a; --paper-dark: #5a4030;
+  --map-bg: #0d0d0d; --map-red: #8b2828; --map-blue: #3a5a7a; --map-hud: #c0a878;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); font-family: 'Special Elite', 'Courier New', monospace; }
+#app { width: 100vw; height: 100vh; position: relative; overflow: hidden; }
+
+.room-bg { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, #1a1008 0%, #0a0806 70%); z-index: 1; }
+.vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 30%, rgba(0,0,0,0.85) 100%); pointer-events: none; z-index: 5; }
+
+/* КАРТА */
+.map-screen { position: absolute; inset: 0; z-index: 80; background: var(--map-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 0.8s ease; }
+.map-screen.active { opacity: 1; }
+.map-hud-top { position: absolute; top: 14px; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 24px; font-family: 'Oswald', sans-serif; color: #d0d0d0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; z-index: 5; }
+.hud-key { font-weight: 700; color: #7a7a7a; border: 1.5px solid #7a7a7a; padding: 2px 9px; font-size: 11px; border-radius: 2px; }
+.hud-title { font-weight: 500; }
+.map-floors { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; font-family: 'Oswald', sans-serif; z-index: 5; }
+.floor { font-size: 15px; font-weight: 700; color: #4a4a4a; letter-spacing: 1.5px; padding: 4px 12px 4px 10px; border-left: 2px solid transparent; }
+.floor.active { color: #f0f0f0; border-left-color: var(--map-hud); background: rgba(192, 168, 120, 0.08); }
+.map-legend { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 44px; font-family: 'Oswald', sans-serif; font-size: 12px; color: #a8a8a8; letter-spacing: 1.8px; text-transform: uppercase; z-index: 5; }
+.legend-item { display: flex; align-items: center; gap: 10px; }
+.legend-square { width: 16px; height: 16px; display: inline-block; border: 1px solid #000; }
+.legend-square.red { background: var(--map-red); }
+.legend-square.blue { background: var(--map-blue); }
+.map-svg { width: 88vw; max-width: 1180px; height: auto; max-height: calc(100vh - 90px); margin-top: 24px; display: block; }
+.room-rect { fill: var(--map-red); stroke: #000; stroke-width: 4; transition: fill 0.6s ease; }
+.room.visited .room-rect { fill: var(--map-blue); }
+.room-title { font-family: 'Oswald', sans-serif; font-size: 17px; font-weight: 700; fill: #f0f0f0; text-anchor: middle; letter-spacing: 1.5px; text-transform: uppercase; pointer-events: none; }
+.room-sub { font-family: 'Oswald', sans-serif; font-size: 11px; fill: #d8d8d8; text-anchor: middle; letter-spacing: 1px; opacity: 0.85; pointer-events: none; }
+.door { fill: #c09060; stroke: #000; stroke-width: 1; }
+
+/* ДОКУМЕНТ — плавное появление */
+.doc {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 74vw; max-width: 1150px; height: 86vh;
+  transform: translate(-50%, -90%) rotate(-2deg);
+  opacity: 0;
+  transition: transform 0.95s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.85s ease;
+  perspective: 2200px;
+  z-index: 20;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.doc.active {
+  transform: translate(-50%, -50%) rotate(-0.6deg);
+  opacity: 1;
+}
+.doc.leaving {
+  transform: translate(-50%, 30%) rotate(2.5deg);
+  opacity: 0;
+  transition: transform 0.65s cubic-bezier(0.4, 0, 0.6, 1), opacity 0.65s ease;
+}
+.doc-inner {
+  position: relative;
+  width: 100%; height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform;
+}
+.doc.flipped .doc-inner { transform: rotateY(180deg); }
+.doc-front, .doc-back { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; background: var(--paper); color: var(--ink); padding: 4vh 11vw 5vh 11vw; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 1px rgba(0,0,0,0.3), 0 20px 60px rgba(0,0,0,0.9), 0 0 100px rgba(120,90,40,0.15), inset 0 0 80px rgba(80,60,20,0.25); }
+.doc-back { transform: rotateY(180deg); }
+
+/* Пауза анимаций оборота, пока документ не перевёрнут (меньше нагрузки на GPU при появлении) */
+.doc:not(.flipped) .doc-back svg,
+.doc:not(.flipped) .doc-back svg * {
+  animation-play-state: paused !important;
+}
+
+.doc-front::before, .doc-back::before { content: ''; position: absolute; inset: 0; background-image: radial-gradient(ellipse at 20% 15%, rgba(80,50,20,0.25), transparent 50%), radial-gradient(ellipse at 85% 80%, rgba(80,50,20,0.2), transparent 45%), url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E"); pointer-events: none; z-index: 0; }
+.doc-front::after, .doc-back::after { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, rgba(60,40,10,0.4) 0%, transparent 12%), linear-gradient(315deg, rgba(60,40,10,0.4) 0%, transparent 12%), linear-gradient(45deg, rgba(60,40,10,0.25) 0%, transparent 8%), linear-gradient(225deg, rgba(60,40,10,0.25) 0%, transparent 8%); pointer-events: none; z-index: 1; }
+.doc-front > *, .doc-back > * { position: relative; z-index: 2; }
+
+.stamp { position: absolute; top: 3vh; right: 3vw; font-family: 'Special Elite', monospace; font-size: 1.2rem; color: var(--red); border: 3px solid var(--red); padding: 6px 14px; letter-spacing: 0.2em; transform: rotate(8deg); opacity: 0.7; z-index: 5; text-transform: uppercase; }
+.stamp.second { top: auto; bottom: 3vh; left: 3vw; transform: rotate(-6deg); font-size: 0.9rem; opacity: 0.5; }
+.doc-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid var(--ink); padding-bottom: 1vh; margin-bottom: 2.5vh; font-size: 0.85rem; letter-spacing: 0.15em; text-transform: uppercase; flex-shrink: 0; }
+.doc-num { font-weight: bold; }
+.doc-date { color: var(--red); }
+.doc-title { font-family: 'Special Elite', monospace; font-size: 1.7vw; letter-spacing: 0.02em; line-height: 1.15; margin-bottom: 1.2vh; color: var(--ink); flex-shrink: 0; }
+.doc-subtitle { font-family: 'Caveat', cursive; font-size: 1.5rem; color: var(--red-bright); margin-bottom: 2vh; transform: rotate(-1deg); transform-origin: left; flex-shrink: 0; }
+.doc-text-col { font-family: 'Special Elite', monospace; font-size: 1vw; line-height: 1.8; color: var(--ink); flex: 1; overflow-y: auto; padding-right: 0.5vw; }
+.doc-text-col p { margin-bottom: 1.4vh; text-align: justify; text-indent: 1.8vw; }
+.doc-text-col p:first-child { text-indent: 0; }
+.doc-text-col p:first-child::first-letter { font-size: 2.2em; float: left; line-height: 0.85; padding-right: 0.1em; color: var(--red); font-weight: bold; }
+.doc-text-col strong { color: var(--red); font-weight: bold; }
+
+/* МАРГИНАЛЬНЫЕ ЗАМЕТКИ */
+.margin-note { position: absolute; font-family: 'Caveat', cursive; font-size: 1.15rem; font-weight: 700; color: var(--red-bright); line-height: 1.15; z-index: 6; max-width: 9vw; word-break: break-word; pointer-events: none; white-space: pre-line; }
+.margin-note.big { font-size: 1.8rem; }
+.margin-note.small { font-size: 1rem; }
+.note-tl { top: 30%; left: 1.5%; }
+.note-ml { top: 55%; left: 1.5%; }
+.note-bl { top: 80%; left: 1.5%; }
+.note-tr { top: 30%; right: 1.5%; text-align: right; }
+.note-mr { top: 55%; right: 1.5%; text-align: right; }
+.note-br { top: 80%; right: 1.5%; text-align: right; }
+
+/* ПЯТНА ОТ КРУЖЕК — растекающиеся, размытые */
+.cup-stain {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.65;
+  mix-blend-mode: multiply;
+  filter: blur(4px);
+  transform-origin: center center;
+}
+.cup-stain-sm { opacity: 0.5; filter: blur(3px); }
+
+/* РАСЧЁТЫ */
+.calc-block { position: absolute; font-family: 'Caveat', cursive; font-size: 1.1rem; font-weight: 700; color: #4a3a28; line-height: 1.4; z-index: 6; pointer-events: none; white-space: nowrap; }
+.calc-line { position: relative; display: inline-block; padding: 0 3px; margin-right: 4px; }
+.calc-line.crossed { color: #6a5a48; }
+.calc-line.crossed::before,
+.calc-line.crossed::after { content: ''; position: absolute; left: -4px; right: -4px; top: 50%; height: 1.5px; background: #a02a2a; border-radius: 1px; }
+.calc-line.crossed::before { transform: translateY(-50%) rotate(-2deg); }
+.calc-line.crossed::after { transform: translateY(-50%) rotate(1.5deg); }
+.calc-line.final { color: #2a4a7a; }
+.calc-line.final::after { content: ' ✓'; color: #2a4a7a; font-weight: bold; }
+.calc-title { font-family: 'Special Elite', monospace; font-size: 0.7rem; color: #6a5a48; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 0.5vh; opacity: 0.7; }
+
+/* ОБРАТНАЯ СТОРОНА (СХЕМА) */
+.scheme-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid var(--ink); padding-bottom: 1vh; margin-bottom: 1.5vh; font-size: 0.9rem; letter-spacing: 0.15em; text-transform: uppercase; flex-shrink: 0; }
+.scheme-label { font-family: 'Caveat', cursive; font-size: 1.4rem; color: var(--red-bright); letter-spacing: 0; text-transform: none; }
+.scheme-title { font-family: 'Special Elite', monospace; font-size: 1.4vw; letter-spacing: 0.05em; margin-bottom: 1.2vh; color: var(--ink); text-transform: uppercase; flex-shrink: 0; }
+.scheme-wrap { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 1vh 0; }
+.scheme-wrap svg { width: 100%; height: 100%; max-width: 1000px; display: block; }
+
+/* ШРИФТ НА СХЕМАХ — крупнее и жирнее */
+.scheme-wrap svg .hand {
+  font-family: 'Caveat', cursive;
+  fill: #1a1510;
+  font-size: 36px;
+  font-weight: 700;
+  stroke: #1a1510;
+  stroke-width: 1.0;
+  paint-order: stroke fill;
+}
+.scheme-wrap svg .hand-red {
+  font-family: 'Caveat', cursive;
+  fill: #a02a2a;
+  font-size: 40px;
+  font-weight: 700;
+  stroke: #a02a2a;
+  stroke-width: 1.0;
+  paint-order: stroke fill;
+}
+.scheme-wrap svg .hand-sm {
+  font-family: 'Caveat', cursive;
+  fill: #1a1510;
+  font-size: 28px;
+  font-weight: 700;
+  stroke: #1a1510;
+  stroke-width: 0.8;
+  paint-order: stroke fill;
+}
+
+/* Анимации SVG */
+@keyframes flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -60; } }
+.flow { stroke-dasharray: 10 8; animation: flow 1.6s linear infinite; }
+@keyframes bubbleUp { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 0.9; } 100% { transform: translateY(-60px); opacity: 0; } }
+.bubble { animation: bubbleUp 3s linear infinite; }
+@keyframes bubbleDown { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 0.9; } 100% { transform: translateY(60px); opacity: 0; } }
+.bubble-down { animation: bubbleDown 3s linear infinite; }
+@keyframes drift { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+.drift { animation: drift 3.4s ease-in-out infinite; }
+@keyframes driftX { 0%,100% { transform: translateX(0); } 50% { transform: translateX(-15px); } }
+.drift-x { animation: driftX 4s ease-in-out infinite; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.draw { stroke-dasharray: 800; stroke-dashoffset: 800; animation: draw 1.6s ease forwards 0.3s; }
+@keyframes pulse { 0%,100% { opacity: 0.4; } 50% { opacity: 1; } }
+.pulse { animation: pulse 2s ease-in-out infinite; }
+@keyframes glow { 0%,100% { opacity: 0.5; } 50% { opacity: 1; } }
+.glow { animation: glow 1.8s ease-in-out infinite; }
+@keyframes wave { 0%,100% { transform: translateX(0); } 50% { transform: translateX(-20px); } }
+.wave { animation: wave 4s ease-in-out infinite; }
+
+/* ФИНАЛ */
+#end { position: absolute; inset: 0; z-index: 90; display: none; flex-direction: column; justify-content: center; align-items: center; text-align: center; background: radial-gradient(ellipse at center, #1a1008 0%, #0a0806 70%); opacity: 0; transition: opacity 1.4s ease; }
+#end.active { display: flex; opacity: 1; }
+.end-label { font-family: 'Special Elite', monospace; font-size: 0.85rem; color: var(--red-bright); letter-spacing: 0.5em; text-transform: uppercase; margin-bottom: 3vh; }
+#end h2 { font-family: 'Special Elite', monospace; font-size: 3.5vw; color: #c0a878; line-height: 1.2; letter-spacing: 0.05em; text-transform: uppercase; }
+#end p { font-family: 'Caveat', cursive; font-size: 1.6rem; color: #8a7a5a; margin-top: 3vh; transform: rotate(-1deg); }
+
+/* ПРОГРЕСС-БАР */
+.video-progress {
+  position: fixed; bottom: 0; left: 0; right: 0; height: 3px;
+  background: rgba(0, 0, 0, 0.5); z-index: 100;
+}
+.video-progress-bar {
+  height: 100%; width: 0%; background: var(--red-bright);
+  box-shadow: 0 0 8px rgba(160, 42, 42, 0.6);
+}
+
+@media (max-width: 900px) {
+  .doc { width: 94vw; height: 90vh; }
+  .doc-front, .doc-back { padding: 3vh 6vw 4vh 6vw; }
+  .doc-title { font-size: 5vw; }
+  .doc-subtitle { font-size: 1.1rem; }
+  .doc-text-col { font-size: 3vw; }
+  .stamp { font-size: 0.75rem; padding: 4px 8px; }
+  .margin-note { font-size: 0.9rem; max-width: 16vw; }
+  .margin-note.big { font-size: 1.2rem; }
+  .calc-block { font-size: 0.85rem; }
+  #end h2 { font-size: 7vw; }
+  #end p { font-size: 1.2rem; }
+  .scheme-title { font-size: 4vw; }
+  .scheme-wrap svg .hand { font-size: 24px; stroke-width: 0.6; }
+  .scheme-wrap svg .hand-red { font-size: 28px; stroke-width: 0.6; }
+  .scheme-wrap svg .hand-sm { font-size: 20px; stroke-width: 0.5; }
+  .room-title { font-size: 11px; }
+  .room-sub { font-size: 8px; }
+  .map-hud-top { font-size: 10px; gap: 10px; letter-spacing: 1.5px; }
+  .floor { font-size: 12px; }
+  .map-legend { font-size: 10px; gap: 20px; }
+  .note-tl, .note-ml, .note-bl { left: 1%; }
+  .note-tr, .note-mr, .note-br { right: 1%; }
+}
+</style>
+</head>
+<body>
+
+<!-- Общие SVG-defs: градиент + фильтр искажения для растекающихся пятен -->
+<svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
+  <defs>
+    <radialGradient id="stainGrad" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0%" stop-color="#8a5a2a" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#8a5a2a" stop-opacity="0"/>
+      <stop offset="60%" stop-color="#8a5a2a" stop-opacity="0.05"/>
+      <stop offset="78%" stop-color="#8a5a2a" stop-opacity="0.14"/>
+      <stop offset="90%" stop-color="#8a5a2a" stop-opacity="0.28"/>
+      <stop offset="97%" stop-color="#8a5a2a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#8a5a2a" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Органическое искажение круга: шум + смещение пикселей -->
+    <filter id="spillDistort" x="-30%" y="-30%" width="160%" height="160%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="3" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="14"/>
+    </filter>
+  </defs>
+</svg>
+
+<div id="app">
+  <div class="room-bg"></div>
+  <div class="vignette"></div>
+
+  <!-- КАРТА -->
+  <div class="map-screen" id="map-screen">
+    <div class="map-hud-top">
+      <span class="hud-key">L2</span>
+      <span class="hud-title">Объект №7 · Очистные сооружения</span>
+      <span class="hud-key">R2</span>
+    </div>
+    <div class="map-floors">
+      <span class="floor active">1F</span>
+      <span class="floor">B1</span>
+    </div>
+    <svg class="map-svg" viewBox="0 0 1100 720">
+      <defs>
+        <pattern id="mapGrid" width="30" height="30" patternUnits="userSpaceOnUse">
+          <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#1a1a1a" stroke-width="0.5"/>
+        </pattern>
+      </defs>
+      <rect width="1100" height="720" fill="#0d0d0d"/>
+      <rect width="1100" height="720" fill="url(#mapGrid)"/>
+      <rect x="30" y="30" width="1040" height="660" fill="none" stroke="#000" stroke-width="6"/>
+      <g class="room" data-room="0"><rect class="room-rect" x="50" y="50" width="300" height="180"/><text class="room-title" x="200" y="130">ПРИЁМНАЯ</text><text class="room-sub" x="200" y="155">решётки</text></g>
+      <g class="room" data-room="1"><rect class="room-rect" x="50" y="250" width="300" height="180"/><text class="room-title" x="200" y="330">ПЕСКОЛОВКИ</text><text class="room-sub" x="200" y="355">песок · тяжёлые частицы</text></g>
+      <g class="room" data-room="2"><rect class="room-rect" x="50" y="450" width="300" height="180"/><text class="room-title" x="200" y="530">ОТСТОЙНИК</text><text class="room-sub" x="200" y="555">первичный</text></g>
+      <g class="room" data-room="3"><rect class="room-rect" x="380" y="50" width="340" height="580"/><text class="room-title" x="550" y="325" style="font-size: 26px;">АЭРОТЕНК</text><text class="room-sub" x="550" y="360">активный ил</text></g>
+      <g class="room" data-room="4"><rect class="room-rect" x="750" y="50" width="300" height="130"/><text class="room-title" x="900" y="107">ВТОРИЧНЫЙ</text><text class="room-sub" x="900" y="132">возврат ила</text></g>
+      <g class="room" data-room="5"><rect class="room-rect" x="750" y="200" width="300" height="130"/><text class="room-title" x="900" y="257">ФИЛЬТРАЦИЯ</text><text class="room-sub" x="900" y="282">4 слоя</text></g>
+      <g class="room" data-room="6"><rect class="room-rect" x="750" y="350" width="300" height="130"/><text class="room-title" x="900" y="407">УФ-ЛАМПЫ</text><text class="room-sub" x="900" y="432">обеззараживание</text></g>
+      <g class="room" data-room="7"><rect class="room-rect" x="750" y="500" width="300" height="130"/><text class="room-title" x="900" y="557">ВЫХОД</text><text class="room-sub" x="900" y="582">в реку</text></g>
+      <rect class="door" x="185" y="230" width="30" height="20"/>
+      <rect class="door" x="185" y="430" width="30" height="20"/>
+      <rect class="door" x="350" y="520" width="30" height="30"/>
+      <rect class="door" x="720" y="90" width="30" height="30"/>
+      <rect class="door" x="885" y="180" width="30" height="20"/>
+      <rect class="door" x="885" y="330" width="30" height="20"/>
+      <rect class="door" x="885" y="480" width="30" height="20"/>
+    </svg>
+    <div class="map-legend">
+      <span class="legend-item"><span class="legend-square red"></span>Не исследовано</span>
+      <span class="legend-item"><span class="legend-square blue"></span>Исследовано</span>
+    </div>
+  </div>
+
+  <div id="end">
+    <div class="end-label">Конец архива</div>
+    <h2>Чистая<br>вода</h2>
+    <p>— вот что стоит за этими документами —</p>
+  </div>
+
+  <!-- ПРОГРЕСС-БАР -->
+  <div class="video-progress">
+    <div class="video-progress-bar" id="progress-bar"></div>
+  </div>
+</div>
+
+<script>
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ===== ДАННЫЕ ДОКУМЕНТОВ ===== */
+const ERAS = [
+  {
+    date: '14.03.1998',
+    title: 'СБРОС СТОЧНЫХ ВОД В ГОРОДЕ',
+    subtitle: 'отчёт санитарной службы',
+    text: `<p>Каждый день миллионы литров использованной воды уходят в канализацию. В ней — остатки пищи, моющие средства, органика и микробы.</p>
+<p>Прежде чем вернуться в природу, эта вода должна пройти путь длиной в несколько километров и <strong>восемь этапов очистки</strong>.</p>
+<p>Ниже — схема поступления стоков в систему. Рекомендовано к ознакомлению всему персоналу станции.</p>`,
+    notes: [
+      { text: 'смыл —\nи забыл', pos: 'note-tl', rotate: -4 },
+      { text: 'B1\nнедоступен', pos: 'note-ml', rotate: -8, size: 'big' },
+      { text: '150 000\nчеловек', pos: 'note-tr', rotate: 3, size: 'small' },
+      { text: 'каждый\nдень', pos: 'note-mr', rotate: 2 },
+      { text: 'вода помнит\nвсё', pos: 'note-br', rotate: 3 },
+    ],
+    stains: [
+      { pos: 'top: 8%; right: 14%;', rotate: 15, size: 160 },
+    ],
+    calc: {
+      pos: 'bottom: 15vh; left: 11vw;',
+      rotate: -2,
+      title: 'расчёт стоков',
+      lines: [
+        { text: '150 000 чел × 200 л = 3×10⁷ л' },
+        { text: '3×10⁷ ÷ 1000 = 300 000 м³', crossed: true },
+        { text: '3×10⁷ ÷ 1000 = 30 000 м³/сут ✓', final: true },
+      ]
+    },
+    schemeLabel: 'поступление стоков',
+    schemeTitle: 'СБОР СТОЧНЫХ ВОД В ГОРОДЕ',
+    scheme: `<svg viewBox="0 0 1000 500">
+<g stroke="#1a1510" stroke-width="3" fill="none"><rect x="80" y="180" width="130" height="150"/><polygon points="70,180 145,100 220,180"/><rect x="230" y="200" width="110" height="130"/><polygon points="220,200 285,140 350,200"/></g>
+<g fill="#1a1510"><rect x="100" y="205" width="22" height="22"/><rect x="135" y="205" width="22" height="22"/><rect x="100" y="240" width="22" height="22"/><rect x="135" y="240" width="22" height="22"/><rect x="252" y="228" width="20" height="20"/><rect x="290" y="228" width="20" height="20"/></g>
+<text x="145" y="365" class="hand" text-anchor="middle">жилой дом</text>
+<path d="M 145 330 L 145 380" stroke="#7a2020" stroke-width="3" fill="none" class="draw"/><polygon points="138,380 145,395 152,380" fill="#7a2020" class="draw"/>
+<path d="M 285 330 L 285 380" stroke="#7a2020" stroke-width="3" fill="none" class="draw"/><polygon points="278,380 285,395 292,380" fill="#7a2020" class="draw"/>
+<rect x="40" y="410" width="900" height="35" fill="none" stroke="#1a1510" stroke-width="2"/>
+<path d="M 60 428 L 920 428" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/>
+<circle cx="200" cy="428" r="5" fill="#7a2020" class="drift-x"/><circle cx="400" cy="428" r="4" fill="#7a2020" class="drift-x" style="animation-delay:0.8s"/><circle cx="600" cy="428" r="5" fill="#7a2020" class="drift-x" style="animation-delay:1.6s"/>
+<text x="500" y="480" class="hand" text-anchor="middle">канализационная сеть →</text>
+<g stroke="#1a1510" stroke-width="2" fill="none"><rect x="830" y="200" width="120" height="180"/><rect x="855" y="165" width="70" height="35"/></g>
+<text x="890" y="290" class="hand-sm" text-anchor="middle">ОЧИСТ.</text><text x="890" y="312" class="hand-sm" text-anchor="middle">СООРУЖ.</text>
+<path d="M 890 380 L 890 340" stroke="#7a2020" stroke-width="3" fill="none" class="draw"/><polygon points="883,340 890,325 897,340" fill="#7a2020" class="draw"/>
+<text x="145" y="70" class="hand-red" text-anchor="middle">вода помнит всё</text>
+</svg>`
+  },
+  {
+    date: '22.03.1998',
+    title: 'РЕШЁТКИ И ПЕСКОЛОВКИ',
+    subtitle: 'первый барьер для мусора',
+    text: `<p>Вода попадает в приёмную камеру. Первыми её встречают <strong>металлические решётки</strong>: они задерживают крупный мусор — ветки, пластик, тряпки.</p>
+<p>Следом <strong>песколовки</strong> улавливают песок и мелкие тяжёлые частицы. Без этого насосы и трубы быстро вышли бы из строя.</p>
+<p>По данным наблюдений, решётки задерживают до 200 тонн мусора в сутки.</p>`,
+    notes: [
+      { text: 'первый\nбарьер', pos: 'note-tl', rotate: -3 },
+      { text: 'не пройдёт', pos: 'note-ml', rotate: -4 },
+      { text: 'пускает\nне всех', pos: 'note-tr', rotate: 4 },
+      { text: '200 т/сутки', pos: 'note-mr', rotate: 2, size: 'small' },
+      { text: 'плесень\nзастрянет', pos: 'note-bl', rotate: -3 },
+    ],
+    /* пятен нет */
+    calc: {
+      pos: 'bottom: 15vh; right: 11vw;',
+      rotate: 2,
+      title: 'мусор за год',
+      lines: [
+        { text: '200 т/сут × 365 = 73 000 т/год ✓', final: true },
+        { text: '73 000 ÷ 1000 = 73 т', crossed: true },
+        { text: '73 000 т = 7,3×10⁷ кг ✓', final: true },
+      ]
+    },
+    schemeLabel: 'решётки и песколовки',
+    schemeTitle: 'ПЕРВЫЙ БАРЬЕР ДЛЯ МУСОРА',
+    scheme: `<svg viewBox="0 0 1000 500">
+<rect x="60" y="150" width="880" height="220" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 80 260 L 920 260" stroke="#7a2020" stroke-width="2" fill="none" opacity="0.4" class="flow"/>
+<g class="drift-x"><rect x="100" y="230" width="45" height="30" fill="none" stroke="#1a1510" stroke-width="3"/><rect x="145" y="235" width="18" height="20" fill="none" stroke="#1a1510" stroke-width="3"/></g>
+<g class="drift-x" style="animation-delay:0.8s"><line x1="200" y1="290" x2="265" y2="280" stroke="#1a1510" stroke-width="5" stroke-linecap="round"/></g>
+<g class="drift-x" style="animation-delay:1.6s"><path d="M 300 240 Q 335 232 345 255 Q 352 285 320 285 Q 290 278 300 240 Z" fill="none" stroke="#7a2020" stroke-width="3"/></g>
+<g stroke="#1a1510" stroke-width="5"><line x1="450" y1="150" x2="450" y2="370"/><line x1="480" y1="150" x2="480" y2="370"/><line x1="510" y1="150" x2="510" y2="370"/><line x1="540" y1="150" x2="540" y2="370"/><line x1="570" y1="150" x2="570" y2="370"/><line x1="600" y1="150" x2="600" y2="370"/></g>
+<rect x="430" y="235" width="35" height="30" fill="#7a2020"/><circle cx="490" cy="250" r="18" fill="#7a2020"/>
+<path d="M 555 220 L 590 265 L 540 300 Z" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 525 380 L 525 410" stroke="#1a1510" stroke-width="2" fill="none"/>
+<text x="525" y="435" class="hand" text-anchor="middle">решётка</text>
+<g class="bubble-down"><circle cx="700" cy="280" r="6" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:0.8s"><circle cx="740" cy="280" r="7" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:1.6s"><circle cx="780" cy="280" r="6" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:2.4s"><circle cx="820" cy="280" r="7" fill="#7a2020"/></g>
+<path d="M 680 350 Q 760 320 840 350" stroke="#1a1510" stroke-width="2" fill="none"/>
+<text x="760" y="435" class="hand" text-anchor="middle">песколовка</text>
+<text x="760" y="465" class="hand-sm" text-anchor="middle">песок оседает на дно</text>
+<text x="500" y="80" class="hand-red" text-anchor="middle">плесень не пройдёт</text>
+</svg>`
+  },
+  {
+    date: '05.04.1998',
+    title: 'ПЕРВИЧНЫЙ ОТСТОЙНИК',
+    subtitle: 'вода замирает',
+    text: `<p>Вода попадает в огромный резервуар и замирает на несколько часов. Тяжёлые частицы оседают на дно, жиры и масла всплывают на поверхность.</p>
+<p>Осадок собирают и отправляют на переработку. Осветлённая вода переливается через край и идёт дальше — к биологической очистке.</p>
+<p>Длительность отстаивания — <strong>2–3 часа</strong>.</p>`,
+    notes: [
+      { text: '2–3 часа', pos: 'note-tl', rotate: -3, size: 'big' },
+      { text: 'тишина\nв резервуаре', pos: 'note-ml', rotate: -2, size: 'small' },
+      { text: 'жиры ↑', pos: 'note-tr', rotate: 3 },
+      { text: 'Луизиана\nпод нами', pos: 'note-mr', rotate: 2 },
+      { text: 'Добро пожаловать\nв семью', pos: 'note-br', rotate: -2, size: 'small' },
+    ],
+    stains: [
+      { pos: 'top: 20%; right: 12%;', rotate: -10, size: 175 },
+      { pos: 'bottom: 18%; left: 8%;', rotate: 20, size: 105 },
+    ],
+    calc: {
+      pos: 'bottom: 16vh; left: 11vw;',
+      rotate: -3,
+      title: 'производительность',
+      lines: [
+        { text: 'V = 5 000 м³' },
+        { text: 't = 2,5 ч' },
+        { text: 'Q = 5 000 / 2 = 2 500 м³/ч', crossed: true },
+        { text: 'Q = 5 000 / 2,5 = 2 000 м³/ч ✓', final: true },
+      ]
+    },
+    schemeLabel: 'первичный отстойник',
+    schemeTitle: 'ВОДА ЗАМИРАЕТ',
+    scheme: `<svg viewBox="0 0 1000 500">
+<rect x="180" y="130" width="640" height="290" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 185 130 L 815 130" stroke="#1a1510" stroke-width="3"/>
+<path d="M 200 220 L 800 220" stroke="#1a1510" stroke-width="1.5" stroke-dasharray="5 5"/>
+<g class="bubble"><ellipse cx="300" cy="200" rx="18" ry="7" fill="#7a2020" opacity="0.7"/></g>
+<g class="bubble" style="animation-delay:1.2s"><ellipse cx="420" cy="205" rx="14" ry="6" fill="#7a2020" opacity="0.7"/></g>
+<g class="bubble" style="animation-delay:2.4s"><ellipse cx="560" cy="200" rx="16" ry="6" fill="#7a2020" opacity="0.7"/></g>
+<g class="bubble" style="animation-delay:3.6s"><ellipse cx="680" cy="205" rx="14" ry="6" fill="#7a2020" opacity="0.7"/></g>
+<path d="M 500 175 L 500 145" stroke="#7a2020" stroke-width="3" fill="none" class="draw"/><polygon points="493,145 500,128 507,145" fill="#7a2020" class="draw"/>
+<text x="500" y="105" class="hand-red" text-anchor="middle">жиры · масла ↑</text>
+<path d="M 190 385 Q 500 350 810 385" stroke="#1a1510" stroke-width="2" fill="none"/>
+<path d="M 190 385 Q 500 350 810 385 L 810 415 L 190 415 Z" fill="#7a2020" opacity="0.35"/>
+<g class="bubble-down"><circle cx="350" cy="270" r="6" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:1s"><circle cx="450" cy="280" r="7" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:2s"><circle cx="550" cy="275" r="6" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:3s"><circle cx="650" cy="280" r="7" fill="#7a2020"/></g>
+<path d="M 500 300 L 500 340" stroke="#1a1510" stroke-width="3" fill="none" class="draw"/><polygon points="493,340 500,355 507,340" fill="#1a1510" class="draw"/>
+<text x="500" y="460" class="hand" text-anchor="middle">осадок ↓</text>
+<path d="M 30 275 L 180 275" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="170,268 186,275 170,282" fill="#7a2020"/>
+<text x="90" y="255" class="hand-sm" text-anchor="middle">вход</text>
+<path d="M 820 200 L 970 200" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="960,193 976,200 960,207" fill="#7a2020"/>
+<text x="900" y="180" class="hand-sm" text-anchor="middle">выход</text>
+<text x="500" y="60" class="hand-red" text-anchor="middle">добро пожаловать в семью</text>
+</svg>`
+  },
+  {
+    date: '18.04.1998',
+    title: 'АЭРОТЕНК',
+    subtitle: 'сердце очистных сооружений',
+    text: `<p>В воду добавляют <strong>активный ил</strong> — миллиарды микроорганизмов — и непрерывно подают воздух через донные аэраторы.</p>
+<p>Бактерии поедают органику и превращают её в углекислый газ, воду и безвредные минеральные соединения.</p>
+<p>По нашим оценкам, в одном кубометре активного ила — около <strong>10 миллиардов</strong> микроорганизмов.</p>`,
+    notes: [
+      { text: 'миллиарды\nедоков', pos: 'note-tl', rotate: -3 },
+      { text: 'работают\nбесплатно', pos: 'note-ml', rotate: -3 },
+      { text: '10 млрд', pos: 'note-tr', rotate: 2, size: 'big' },
+      { text: 'воздух →', pos: 'note-bl', rotate: -2 },
+      { text: 'сердце\nстанции', pos: 'note-br', rotate: 4 },
+    ],
+    /* пятен нет */
+    calc: {
+      pos: 'bottom: 15vh; right: 11vw;',
+      rotate: 2,
+      title: 'биомасса',
+      lines: [
+        { text: '10¹⁰ бактерий / м³' },
+        { text: 'V = 1 000 м³' },
+        { text: '10¹⁰ × 10³ = 10⁹ бактерий', crossed: true },
+        { text: '10¹⁰ × 10³ = 10¹³ бактерий ✓', final: true },
+      ]
+    },
+    schemeLabel: 'аэротенк',
+    schemeTitle: 'СЕРДЦЕ ОЧИСТНЫХ СООРУЖЕНИЙ',
+    scheme: `<svg viewBox="0 0 1000 500">
+<rect x="120" y="130" width="760" height="250" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 125 130 L 875 130" stroke="#1a1510" stroke-width="3"/>
+<path d="M 140 215 L 860 215" stroke="#1a1510" stroke-width="1.5" stroke-dasharray="5 5"/>
+<g stroke="#1a1510" stroke-width="2" fill="none"><rect x="160" y="365" width="55" height="12"/><rect x="290" y="365" width="55" height="12"/><rect x="420" y="365" width="55" height="12"/><rect x="550" y="365" width="55" height="12"/><rect x="680" y="365" width="55" height="12"/><rect x="800" y="365" width="55" height="12"/></g>
+<text x="500" y="460" class="hand" text-anchor="middle">аэраторы · подача кислорода</text>
+<g class="bubble"><circle cx="188" cy="345" r="7" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:0.4s"><circle cx="220" cy="345" r="5" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:0.8s"><circle cx="318" cy="345" r="7" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:1.2s"><circle cx="350" cy="345" r="5" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:1.6s"><circle cx="448" cy="345" r="7" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:2s"><circle cx="480" cy="345" r="5" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:2.4s"><circle cx="578" cy="345" r="7" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:2.8s"><circle cx="610" cy="345" r="5" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:0.2s"><circle cx="708" cy="345" r="7" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:0.6s"><circle cx="740" cy="345" r="5" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="bubble" style="animation-delay:1s"><circle cx="828" cy="345" r="7" fill="none" stroke="#7a2020" stroke-width="2"/></g>
+<g class="drift"><circle cx="280" cy="270" r="22" fill="none" stroke="#7a2020" stroke-width="2.5"/><circle cx="280" cy="270" r="14" fill="#7a2020" opacity="0.3"/><text x="280" y="275" class="hand-sm" text-anchor="middle">ил</text></g>
+<g class="drift" style="animation-delay:1.2s"><circle cx="500" cy="285" r="22" fill="none" stroke="#7a2020" stroke-width="2.5"/><circle cx="500" cy="285" r="14" fill="#7a2020" opacity="0.3"/><text x="500" y="290" class="hand-sm" text-anchor="middle">ил</text></g>
+<g class="drift" style="animation-delay:2.4s"><circle cx="720" cy="270" r="22" fill="none" stroke="#7a2020" stroke-width="2.5"/><circle cx="720" cy="270" r="14" fill="#7a2020" opacity="0.3"/><text x="720" y="275" class="hand-sm" text-anchor="middle">ил</text></g>
+<text x="500" y="180" class="hand" text-anchor="middle">АКТИВНЫЙ ИЛ · миллиарды бактерий</text>
+<path d="M 40 275 L 120 275" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="110,268 126,275 110,282" fill="#7a2020"/>
+<path d="M 880 275 L 960 275" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="950,268 966,275 950,282" fill="#7a2020"/>
+<text x="500" y="60" class="hand-red" text-anchor="middle">органика + O₂ → CO₂ + H₂O</text>
+</svg>`
+  },
+  {
+    date: '02.05.1998',
+    title: 'ВТОРИЧНЫЙ ОТСТОЙНИК',
+    subtitle: 'возврат активного ила',
+    text: `<p>Из аэротенка вода уходит вместе с активным илом. Его нужно вернуть обратно — иначе реакция остановится.</p>
+<p>Во вторичном отстойнике ил оседает на дно. Часть возвращается в аэротенк, а избыток обезвоживают и используют как удобрение.</p>
+<p>Возврат ила — до <strong>70%</strong> от общей массы.</p>`,
+    notes: [
+      { text: 'до 70%', pos: 'note-tl', rotate: -2, size: 'big' },
+      { text: 'возврат\nила ↑', pos: 'note-ml', rotate: -3 },
+      { text: 'избыток →\nудобрение', pos: 'note-tr', rotate: 3, size: 'small' },
+      { text: 'круговорот', pos: 'note-mr', rotate: 2 },
+      { text: 'E-серия\nв осадке', pos: 'note-br', rotate: 3 },
+    ],
+    stains: [
+      { pos: 'bottom: 15%; right: 12%;', rotate: -12, size: 160 },
+    ],
+    calc: {
+      pos: 'bottom: 15vh; left: 11vw;',
+      rotate: -2,
+      title: 'баланс ила',
+      lines: [
+        { text: 'M = 1 000 кг/сут' },
+        { text: '0,7 × 1 000 = 700 кг возвр.' },
+        { text: '0,3 × 1 000 = 500 кг', crossed: true },
+        { text: '0,3 × 1 000 = 300 кг ✓', final: true },
+      ]
+    },
+    schemeLabel: 'вторичный отстойник',
+    schemeTitle: 'ВОЗВРАТ АКТИВНОГО ИЛА',
+    scheme: `<svg viewBox="0 0 1000 500">
+<rect x="250" y="140" width="500" height="220" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 255 140 L 745 140" stroke="#1a1510" stroke-width="3"/>
+<path d="M 270 200 L 730 200" stroke="#1a1510" stroke-width="1.5" stroke-dasharray="5 5"/>
+<path d="M 260 320 Q 500 290 740 320" stroke="#1a1510" stroke-width="2" fill="none"/>
+<path d="M 260 320 Q 500 290 740 320 L 740 350 L 260 350 Z" fill="#7a2020" opacity="0.4"/>
+<g class="drift"><circle cx="330" cy="330" r="6" fill="#7a2020"/><circle cx="400" cy="322" r="7" fill="#7a2020"/><circle cx="480" cy="318" r="6" fill="#7a2020"/><circle cx="560" cy="320" r="7" fill="#7a2020"/><circle cx="640" cy="328" r="6" fill="#7a2020"/></g>
+<text x="500" y="395" class="hand" text-anchor="middle">активный ил</text>
+<path d="M 40 250 L 250 250" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="240,243 256,250 240,257" fill="#7a2020"/>
+<text x="140" y="230" class="hand-sm" text-anchor="middle">из аэротенка</text>
+<path d="M 750 200 L 950 200" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="940,193 956,200 940,207" fill="#7a2020"/>
+<text x="850" y="180" class="hand-sm" text-anchor="middle">на доочистку</text>
+<path d="M 500 350 L 500 440 L 80 440 L 80 90 L 250 90" stroke="#7a2020" stroke-width="3" fill="none" stroke-dasharray="12 8" class="flow"/><polygon points="240,83 256,90 240,97" fill="#7a2020"/>
+<text x="290" y="80" class="hand-red" text-anchor="middle">возврат ила в аэротенк</text>
+<path d="M 740 340 L 830 340" stroke="#1a1510" stroke-width="2" fill="none" stroke-dasharray="6 4"/><polygon points="820,334 836,340 820,346" fill="#1a1510"/>
+<text x="870" y="365" class="hand-sm" text-anchor="middle">избыток →</text>
+<text x="870" y="385" class="hand-sm" text-anchor="middle">удобрение</text>
+<text x="500" y="60" class="hand-red" text-anchor="middle">E-серия в осадке</text>
+</svg>`
+  },
+  {
+    date: '19.05.1998',
+    title: 'ДООЧИСТКА · ФИЛЬТРАЦИЯ',
+    subtitle: 'многослойный фильтр',
+    text: `<p>Вода проходит через многослойные фильтры. Сначала <strong>песок</strong>, затем <strong>сорбент</strong> (активированный уголь), потом <strong>щебень</strong>.</p>
+<p>Здесь задерживаются остаточные взвеси, фосфор и даже следы лекарств. Вода становится прозрачной.</p>
+<p>Всего — <strong>четыре слоя</strong>: песок, сорбент, щебень, дренаж.</p>`,
+    notes: [
+      { text: 'слои\nрешают', pos: 'note-tl', rotate: -3 },
+      { text: 'споры\nзадержаны', pos: 'note-ml', rotate: -3, size: 'small' },
+      { text: '4 слоя', pos: 'note-tr', rotate: 3, size: 'big' },
+      { text: 'фосфор\nзастрял', pos: 'note-mr', rotate: 2 },
+      { text: 'чистая →', pos: 'note-br', rotate: 2 },
+    ],
+    /* пятен нет */
+    calc: {
+      pos: 'bottom: 15vh; right: 11vw;',
+      rotate: 2,
+      title: 'высота фильтра',
+      lines: [
+        { text: 'h = 0,5 + 0,4 + 0,5 + 0,2' },
+        { text: 'h = 2,0 м', crossed: true },
+        { text: 'h = 1,6 м ✓', final: true },
+        { text: 'S = 12 м² → V = 19,2 м³ ✓', final: true },
+      ]
+    },
+    schemeLabel: 'доочистка',
+    schemeTitle: 'МНОГОСЛОЙНЫЙ ФИЛЬТР',
+    scheme: `<svg viewBox="0 0 1000 500">
+<rect x="380" y="60" width="240" height="400" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 385 60 L 615 60" stroke="#1a1510" stroke-width="3"/>
+<rect x="384" y="64" width="232" height="90" fill="#7a2020" opacity="0.2"/>
+<rect x="384" y="154" width="232" height="90" fill="#1a1510" opacity="0.15"/>
+<rect x="384" y="244" width="232" height="90" fill="#1a1510" opacity="0.1"/>
+<rect x="384" y="334" width="232" height="90" fill="#1a1510" opacity="0.05"/>
+<text x="500" y="118" class="hand" text-anchor="middle">ПЕСОК</text>
+<text x="500" y="208" class="hand" text-anchor="middle">СОРБЕНТ</text>
+<text x="500" y="298" class="hand" text-anchor="middle">ЩЕБЕНЬ</text>
+<text x="500" y="388" class="hand" text-anchor="middle">ДРЕНАЖ</text>
+<path d="M 60 110 L 380 110" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="370,103 386,110 370,117" fill="#7a2020"/>
+<g class="bubble-down"><circle cx="140" cy="110" r="5" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:0.6s"><circle cx="240" cy="110" r="6" fill="#7a2020"/></g>
+<g class="bubble-down" style="animation-delay:1.2s"><circle cx="330" cy="110" r="5" fill="#7a2020"/></g>
+<text x="200" y="90" class="hand-sm" text-anchor="middle">грязная вода</text>
+<path d="M 620 380 L 940 380" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="930,373 946,380 930,387" fill="#7a2020"/>
+<text x="780" y="360" class="hand-sm" text-anchor="middle">чистая вода</text>
+<path d="M 500 60 L 500 460" stroke="#1a1510" stroke-width="1.5" fill="none" opacity="0.4" stroke-dasharray="8 8"/><polygon points="492,460 500,478 508,460" fill="#1a1510" opacity="0.4"/>
+<text x="500" y="35" class="hand-red" text-anchor="middle">споры задержаны</text>
+</svg>`
+  },
+  {
+    date: '03.06.1998',
+    title: 'ОБЕЗЗАРАЖИВАНИЕ',
+    subtitle: 'УФ или хлор',
+    text: `<p>Вода всё ещё может содержать бактерии и вирусы. Её обеззараживают <strong>ультрафиолетом</strong> или хлором — в зависимости от технологии станции.</p>
+<p>УФ-лампы разрушают ДНК микробов, хлор — их оболочки. После этого вода становится биологически безопасной.</p>
+<p>Эффективность обеззараживания — до <strong>99,9%</strong>.</p>`,
+    notes: [
+      { text: 'ДНК\nломается', pos: 'note-tl', rotate: -3 },
+      { text: 'не герой', pos: 'note-ml', rotate: -3, size: 'small' },
+      { text: '99,9%', pos: 'note-tr', rotate: 2, size: 'big' },
+      { text: 'биобезопасно', pos: 'note-mr', rotate: 2, size: 'small' },
+      { text: 'микробы ✗', pos: 'note-br', rotate: 3 },
+    ],
+    stains: [
+      { pos: 'bottom: 10%; left: 12%;', rotate: 22, size: 150 },
+    ],
+    calc: {
+      pos: 'bottom: 15vh; left: 11vw;',
+      rotate: -2,
+      title: 'доза УФ',
+      lines: [
+        { text: 'D = 40 мДж/см²' },
+        { text: 'I = 15 мВт/см²' },
+        { text: 't = 40 / 15 = 2,7 ч', crossed: true },
+        { text: 't = 40 / 15 ≈ 3 с ✓', final: true },
+      ]
+    },
+    schemeLabel: 'обеззараживание',
+    schemeTitle: 'УФ ИЛИ ХЛОР',
+    scheme: `<svg viewBox="0 0 1000 500">
+<rect x="180" y="160" width="640" height="200" fill="none" stroke="#1a1510" stroke-width="3"/>
+<path d="M 185 160 L 815 160" stroke="#1a1510" stroke-width="3"/>
+<path d="M 200 220 L 800 220" stroke="#1a1510" stroke-width="1.5" stroke-dasharray="5 5"/>
+<g class="glow"><rect x="260" y="180" width="14" height="160" fill="#7a2020" opacity="0.85"/><rect x="360" y="180" width="14" height="160" fill="#7a2020" opacity="0.85"/><rect x="460" y="180" width="14" height="160" fill="#7a2020" opacity="0.85"/><rect x="560" y="180" width="14" height="160" fill="#7a2020" opacity="0.85"/><rect x="660" y="180" width="14" height="160" fill="#7a2020" opacity="0.85"/><rect x="760" y="180" width="14" height="160" fill="#7a2020" opacity="0.85"/></g>
+<g stroke="#7a2020" stroke-width="1" opacity="0.4" class="pulse"><line x1="267" y1="180" x2="267" y2="340"/><line x1="367" y1="180" x2="367" y2="340"/><line x1="467" y1="180" x2="467" y2="340"/><line x1="567" y1="180" x2="567" y2="340"/><line x1="667" y1="180" x2="667" y2="340"/><line x1="767" y1="180" x2="767" y2="340"/></g>
+<text x="500" y="400" class="hand" text-anchor="middle">УФ-лампы · разрушают ДНК микробов</text>
+<g fill="none" stroke="#7a2020" stroke-width="3"><circle cx="70" cy="220" r="14"/><circle cx="70" cy="270" r="12"/><circle cx="70" cy="320" r="14"/></g>
+<text x="70" y="360" class="hand-sm" text-anchor="middle">микробы</text>
+<path d="M 20 270 L 180 270" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="170,263 186,270 170,277" fill="#7a2020"/>
+<g stroke="#7a2020" stroke-width="3" opacity="0.7">
+  <line x1="880" y1="220" x2="910" y2="250"/><line x1="910" y1="220" x2="880" y2="250"/>
+  <line x1="880" y1="270" x2="910" y2="300"/><line x1="910" y1="270" x2="880" y2="300"/>
+  <line x1="880" y1="320" x2="910" y2="350"/><line x1="910" y1="320" x2="880" y2="350"/>
+</g>
+<text x="895" y="385" class="hand-sm" text-anchor="middle">✗ убиты</text>
+<path d="M 820 270 L 960 270" stroke="#7a2020" stroke-width="3" fill="none" class="flow"/><polygon points="950,263 966,270 950,277" fill="#7a2020"/>
+<text x="500" y="60" class="hand-red" text-anchor="middle">не герой</text>
+<text x="500" y="460" class="hand-sm" text-anchor="middle">после УФ — вода биологически безопасна</text>
+</svg>`
+  }
+];
+
+/* ===== НАСТРОЙКИ ТАЙМИНГА ===== */
+const TIMING = {
+  mapIntro:       3000,
+  docFront:       6500,
+  docBack:        5500,
+  docClose:        700,
+  docTransition:   400,
+  mapOutro:       4000,
+  fadeOut:         800,
+  preDocPause:     200,
+};
+
+const LOOP = false;
+
+/* ===== ЛОГИКА ===== */
+const app         = document.getElementById('app');
+const mapScreen   = document.getElementById('map-screen');
+const endScreen   = document.getElementById('end');
+const progressBar = document.getElementById('progress-bar');
+
+let docElement = null;
+let currentEra = -1;
+let isFlipped  = false;
+let isPlaying  = false;
+
+const ERA_ROOMS = {
+  0: [],
+  1: [0, 1],
+  2: [2],
+  3: [3],
+  4: [4],
+  5: [5],
+  6: [6],
+};
+
+const visitedRooms = new Set();
+
+function markRoomVisited(idx) {
+  if (visitedRooms.has(idx)) return;
+  visitedRooms.add(idx);
+  const el = document.querySelector(`.room[data-room="${idx}"]`);
+  if (el) el.classList.add('visited');
+}
+
+function markEraRooms(eraIdx) {
+  (ERA_ROOMS[eraIdx] || []).forEach(markRoomVisited);
+}
+
+function resetMap() {
+  visitedRooms.clear();
+  document.querySelectorAll('.room').forEach(el => el.classList.remove('visited'));
+}
+
+/* ===== СОЗДАНИЕ ЭЛЕМЕНТОВ ДОКУМЕНТА ===== */
+
+function createStain(stain) {
+  const wrap = document.createElement('div');
+  wrap.className = 'cup-stain';
+  wrap.style.cssText =
+    `position: absolute; ${stain.pos} ` +
+    `width: ${stain.size}px; height: ${stain.size}px; ` +
+    `transform: rotate(${stain.rotate || 0}deg);`;
+  // Основная клякса с SVG-искажением + мелкие брызги вокруг
+  wrap.innerHTML =
+    `<svg viewBox="0 0 100 100" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+      <g filter="url(#spillDistort)">
+        <circle cx="50" cy="50" r="40" fill="url(#stainGrad)"/>
+      </g>
+      <circle cx="88" cy="86" r="3" fill="#8a5a2a" opacity="0.18"/>
+      <circle cx="10" cy="82" r="2.5" fill="#8a5a2a" opacity="0.15"/>
+      <circle cx="90" cy="14" r="2" fill="#8a5a2a" opacity="0.12"/>
+      <circle cx="14" cy="10" r="1.8" fill="#8a5a2a" opacity="0.10"/>
+    </svg>`;
+  return wrap;
+}
+
+function createNote(note) {
+  const div = document.createElement('div');
+  div.className = `margin-note ${note.pos}` + (note.size ? ` ${note.size}` : '');
+  div.style.transform = `rotate(${note.rotate || 0}deg)`;
+  div.textContent = note.text;
+  return div;
+}
+
+function createCalc(calc) {
+  const div = document.createElement('div');
+  div.className = 'calc-block';
+  div.style.cssText =
+    `position: absolute; ${calc.pos} ` +
+    `transform: rotate(${calc.rotate || 0}deg);`;
+
+  const title = document.createElement('div');
+  title.className = 'calc-title';
+  title.textContent = calc.title;
+  div.appendChild(title);
+
+  const lines = document.createElement('div');
+  calc.lines.forEach(line => {
+    const span = document.createElement('span');
+    span.className = 'calc-line';
+    if (line.crossed) span.classList.add('crossed');
+    if (line.final)   span.classList.add('final');
+    span.textContent = line.text;
+    lines.appendChild(span);
+    lines.appendChild(document.createElement('br'));
+  });
+  div.appendChild(lines);
+  return div;
+}
+
+function createDoc(era, idx) {
+  const doc = document.createElement('div');
+  doc.className = 'doc';
+
+  const inner = document.createElement('div');
+  inner.className = 'doc-inner';
+
+  /* --- ЛИЦО --- */
+  const front = document.createElement('div');
+  front.className = 'doc-front';
+
+  const stamp1 = document.createElement('div');
+  stamp1.className = 'stamp';
+  stamp1.textContent = 'СЕКРЕТНО';
+  front.appendChild(stamp1);
+
+  const stamp2 = document.createElement('div');
+  stamp2.className = 'stamp second';
+  stamp2.textContent = 'Архив №7';
+  front.appendChild(stamp2);
+
+  const head = document.createElement('div');
+  head.className = 'doc-head';
+  head.innerHTML =
+    `<span class="doc-num">ДОК. №${String(idx + 1).padStart(3, '0')}</span>` +
+    `<span class="doc-date">${era.date}</span>`;
+  front.appendChild(head);
+
+  const title = document.createElement('h1');
+  title.className = 'doc-title';
+  title.textContent = era.title;
+  front.appendChild(title);
+
+  const subtitle = document.createElement('div');
+  subtitle.className = 'doc-subtitle';
+  subtitle.textContent = era.subtitle;
+  front.appendChild(subtitle);
+
+  const textCol = document.createElement('div');
+  textCol.className = 'doc-text-col';
+  textCol.innerHTML = era.text;
+  front.appendChild(textCol);
+
+  (era.stains || []).forEach(s => front.appendChild(createStain(s)));
+  (era.notes  || []).forEach(n => front.appendChild(createNote(n)));
+  if (era.calc) front.appendChild(createCalc(era.calc));
+
+  /* --- ОБОРОТ --- */
+  const back = document.createElement('div');
+  back.className = 'doc-back';
+
+  const schemeHead = document.createElement('div');
+  schemeHead.className = 'scheme-head';
+  schemeHead.innerHTML =
+    `<span>СХЕМА</span>` +
+    `<span class="scheme-label">${era.schemeLabel || ''}</span>`;
+  back.appendChild(schemeHead);
+
+  const schemeTitle = document.createElement('div');
+  schemeTitle.className = 'scheme-title';
+  schemeTitle.textContent = era.schemeTitle || '';
+  back.appendChild(schemeTitle);
+
+  const schemeWrap = document.createElement('div');
+  schemeWrap.className = 'scheme-wrap';
+  schemeWrap.innerHTML = era.scheme || '';
+  back.appendChild(schemeWrap);
+
+  inner.appendChild(front);
+  inner.appendChild(back);
+  doc.appendChild(inner);
+  return doc;
+}
+
+/* ===== ОТКРЫТИЕ / ЗАКРЫТИЕ / ПЕРЕВОРОТ ===== */
+
+async function openDoc(idx) {
+  if (idx < 0 || idx >= ERAS.length) return;
+  currentEra = idx;
+  isFlipped  = false;
+  docElement = createDoc(ERAS[idx], idx);
+  app.appendChild(docElement);
+  // Форсируем reflow + двойной кадр, чтобы начальное состояние гарантированно отрисовалось
+  void docElement.offsetWidth;
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  docElement.classList.add('active');
+}
+
+async function closeDoc() {
+  if (!docElement) return;
+  const el = docElement;
+  docElement = null;
+  el.classList.remove('active');
+  el.classList.add('leaving');
+  await sleep(TIMING.docClose);
+  if (el.parentNode) el.remove();
+}
+
+function flipDoc() {
+  if (!docElement || !docElement.classList.contains('active')) return;
+  isFlipped = !isFlipped;
+  docElement.classList.toggle('flipped', isFlipped);
+  if (isFlipped) markEraRooms(currentEra);
+}
+
+/* ===== ПРОГРЕСС-БАР ===== */
+
+let progressStart = 0;
+let progressTotal = 0;
+let progressRAF = null;
+
+function startProgress(totalMs) {
+  progressStart = performance.now();
+  progressTotal = totalMs;
+  if (progressBar) progressBar.style.width = '0%';
+  tickProgress();
+}
+
+function tickProgress() {
+  const elapsed = performance.now() - progressStart;
+  const pct = Math.min(100, (elapsed / progressTotal) * 100);
+  if (progressBar) progressBar.style.width = pct + '%';
+  if (pct < 100) {
+    progressRAF = requestAnimationFrame(tickProgress);
+  }
+}
+
+function stopProgress() {
+  if (progressRAF) {
+    cancelAnimationFrame(progressRAF);
+    progressRAF = null;
+  }
+}
+
+function computeTotalTime() {
+  return TIMING.mapIntro + TIMING.fadeOut + TIMING.preDocPause +
+         ERAS.length * (TIMING.docFront + TIMING.docBack + TIMING.docClose + TIMING.docTransition) +
+         TIMING.mapOutro + TIMING.fadeOut;
+}
+
+/* ===== АВТОВОСПРОИЗВЕДЕНИЕ ===== */
+
+async function autoPlay() {
+  if (isPlaying) return;
+  isPlaying = true;
+
+  startProgress(computeTotalTime());
+
+  mapScreen.classList.add('active');
+  await sleep(TIMING.mapIntro);
+  mapScreen.classList.remove('active');
+  await sleep(TIMING.fadeOut);
+  await sleep(TIMING.preDocPause);
+
+  for (let i = 0; i < ERAS.length; i++) {
+    await openDoc(i);
+    await sleep(TIMING.docFront);
+
+    flipDoc();
+    await sleep(TIMING.docBack);
+
+    await closeDoc();
+    await sleep(TIMING.docTransition);
+  }
+
+  for (let i = 0; i < 8; i++) markRoomVisited(i);
+  mapScreen.classList.add('active');
+  await sleep(TIMING.mapOutro);
+  mapScreen.classList.remove('active');
+  await sleep(TIMING.fadeOut);
+
+  endScreen.style.display = 'flex';
+  void endScreen.offsetWidth;
+  endScreen.classList.add('active');
+
+  stopProgress();
+  if (progressBar) progressBar.style.width = '100%';
+
+  isPlaying = false;
+
+  if (LOOP) {
+    await sleep(4000);
+    endScreen.classList.remove('active');
+    await sleep(1500);
+    endScreen.style.display = 'none';
+    resetMap();
+    autoPlay();
+  }
+}
+
+/* ===== СТАРТ ===== */
+window.addEventListener('load', () => {
+  setTimeout(autoPlay, 300);
+});
+</script>
+</body>
+</html>
